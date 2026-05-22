@@ -1,0 +1,10 @@
+name = "ibja-rates"
+main = "src/worker.js"
+compatibility_date = "2024-09-23"
+
+[observability]
+enabled = true
+
+[[kv_namespaces]]
+binding = "HISTORY"
+id = "c19feca8637f4ae996b7500de324e87a"
