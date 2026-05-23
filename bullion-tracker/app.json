@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "GoldSilver: Tracker & Calculator",
+    "slug": "bullion-tracker",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.vibeco.goldsilvertracker"
+    },
+    "android": {
+      "package": "com.vibeco.goldsilvertracker",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#000000"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "19dc7d31-cb09-4276-912c-6c99948d1b38"
+      }
+    },
+    "owner": "sankeertan",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/19dc7d31-cb09-4276-912c-6c99948d1b38"
+    }
+  }
+}
