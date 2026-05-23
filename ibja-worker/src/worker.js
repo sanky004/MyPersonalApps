@@ -9,16 +9,16 @@ const PRIVACY_HTML = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Bullion Tracker — Privacy Policy</title>
+<title>GoldSilver — Privacy Policy</title>
 <style>
   body{font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;color:#222;background:#fafafa}
   h1{color:#b8860b}h2{margin-top:1.8em;color:#333}small{color:#666}
   .box{background:#fff;border:1px solid #eee;border-radius:8px;padding:24px;margin-top:20px}
 </style></head><body>
-<h1>Bullion Tracker — Privacy Policy</h1>
-<small>Last updated: 22 May 2026</small>
+<h1>GoldSilver — Privacy Policy</h1>
+<small>Last updated: 23 May 2026 · Published by VibeCo</small>
 <div class="box">
-<p><strong>Bullion Tracker</strong> ("the App") is a free Android application that displays daily gold, silver and platinum reference rates published by the India Bullion and Jewellers Association (IBJA). This policy explains what data the App handles.</p>
+<p><strong>GoldSilver: Rate &amp; Calculator</strong> ("the App") is a free Android application published by <strong>VibeCo</strong> that displays daily gold, silver and platinum reference rates published by the India Bullion and Jewellers Association (IBJA). This policy explains what data the App handles.</p>
 
 <h2>1. Data we collect</h2>
 <p><strong>We collect nothing.</strong> The App has no user accounts, no sign-up, no login, no analytics SDK, no advertising SDK, and no crash reporter. We do not track you.</p>
@@ -27,7 +27,7 @@ const PRIVACY_HTML = `<!doctype html>
 <p>The App only requires the standard <em>Internet</em> permission so it can fetch publicly published IBJA rates from our server. No contacts, photos, location, files, microphone, camera, calendar, SMS or call data are accessed.</p>
 
 <h2>3. Network requests</h2>
-<p>The App makes outbound HTTPS requests to <code>https://ibja-rates.sankeertan.workers.dev</code> (a Cloudflare Worker we operate) and to Expo's update servers (so we can deliver code updates). These requests do not contain any personal data. Standard server logs (anonymised IP, user-agent, timestamp) may be retained by Cloudflare and Expo for up to 30 days for routine network operations.</p>
+<p>The App makes outbound HTTPS requests to our backend API (a Cloudflare Worker operated by VibeCo) and to Expo's update servers (so we can deliver code updates). These requests do not contain any personal data. Standard server logs (anonymised IP, user-agent, timestamp) may be retained by Cloudflare and Expo for up to 30 days for routine network operations.</p>
 
 <h2>4. Third-party services</h2>
 <ul>
@@ -55,10 +55,7 @@ const PRIVACY_HTML = `<!doctype html>
 
 const METALS = [
   { key: "gold999", label: "Gold 999", id: "Gold999", unit: "per_10g" },
-  { key: "gold995", label: "Gold 995", id: "Gold995", unit: "per_10g" },
   { key: "gold916", label: "Gold 916", id: "Gold916", unit: "per_10g" },
-  { key: "gold750", label: "Gold 750", id: "Gold750", unit: "per_10g" },
-  { key: "gold585", label: "Gold 585", id: "Gold585", unit: "per_10g" },
   { key: "silver999", label: "Silver 999", id: "Silver999", unit: "per_kg" },
   { key: "platinum999", label: "Platinum 999", id: "Platinum999", unit: "per_10g" },
 ];
@@ -136,13 +133,52 @@ export default {
     // Friendly install redirect — short URL to share with friends
     if (url.pathname === "/install" || url.pathname === "/get") {
       return Response.redirect(
-        "https://expo.dev/accounts/sankeertan/projects/bullion-tracker/builds/151303a8-7f01-408e-aeac-10e564bbd277",
+        "https://expo.dev/accounts/sankeertan/projects/bullion-tracker/builds/dfc2aa75-1807-450f-9566-f6a55c20f7d2",
         302
       );
     }
 
+    // FX endpoint: /fx?pair=USDINR  -> { pair, rate, asOf }
+    if (url.pathname === "/fx") {
+      const pair = (url.searchParams.get("pair") || "USDINR").toUpperCase();
+      // Yahoo uses e.g. "INR=X" for USD->INR
+      const ySym = pair === "USDINR" ? "INR=X" : `${pair.slice(3)}${pair.slice(0,3)}=X`;
+      try {
+        const yurl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ySym)}?interval=1d&range=5d`;
+        const r = await fetch(yurl, {
+          headers: {
+            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "accept": "application/json",
+          },
+          cf: { cacheTtl: 60, cacheEverything: true },
+        });
+        if (!r.ok) {
+          return new Response(JSON.stringify({ error: "fetch_failed", status: r.status }), {
+            status: 502, headers: { "content-type": "application/json", ...CORS },
+          });
+        }
+        const j = await r.json();
+        const meta = j?.chart?.result?.[0]?.meta || {};
+        const rate = meta.regularMarketPrice ?? null;
+        return new Response(JSON.stringify({
+          pair,
+          rate,
+          asOf: meta.regularMarketTime ? new Date(meta.regularMarketTime * 1000).toISOString() : null,
+        }), {
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=60",
+            ...CORS,
+          },
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: "fx_failed", detail: String(e) }), {
+          status: 500, headers: { "content-type": "application/json", ...CORS },
+        });
+      }
+    }
+
     // Stock quote(s) endpoint: /stock?symbols=RELIANCE.NS,TCS.NS
-    // Returns: { quotes: [ { symbol, name, price, prevClose, change, changePct, currency, series: [...7 day closes] } ] }
     if (url.pathname === "/stock") {
       const raw = (url.searchParams.get("symbols") || "").trim();
       if (!raw) {
@@ -257,6 +293,127 @@ export default {
         });
       } catch (e) {
         return new Response(JSON.stringify({ error: "search_failed", detail: String(e) }), {
+          status: 500, headers: { "content-type": "application/json", ...CORS },
+        });
+      }
+    }
+
+    // News + sentiment endpoint:
+    //   /news?metal=gold|silver|platinum   (commodity)
+    //   /news?symbol=AAPL                  (any stock ticker)
+    // Returns: { metal?, symbol?, label, ticker, sentiment, reasoning, trend, articles }
+    if (url.pathname === "/news") {
+      const symbol = url.searchParams.get("symbol");
+      const metal = (url.searchParams.get("metal") || "").toLowerCase();
+      const map = {
+        gold:     { ticker: "GC=F", query: "GC=F", label: "Gold" },
+        silver:   { ticker: "SI=F", query: "SI=F", label: "Silver" },
+        platinum: { ticker: "PL=F", query: "PL=F", label: "Platinum" },
+      };
+      let cfg;
+      if (symbol) {
+        cfg = { ticker: symbol, query: symbol, label: symbol };
+      } else {
+        cfg = map[metal || "gold"];
+        if (!cfg) {
+          return new Response(JSON.stringify({ error: "invalid_metal" }), {
+            status: 400, headers: { "content-type": "application/json", ...CORS },
+          });
+        }
+      }
+      try {
+        const headers = {
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          "accept": "application/json",
+        };
+        // 1. Chart for 3mo to compute momentum
+        const chartUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(cfg.ticker)}?interval=1d&range=3mo`;
+        // 2. News via Yahoo search
+        const newsUrl = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(cfg.query)}&quotesCount=0&newsCount=10&listsCount=0`;
+        const [cRes, nRes] = await Promise.all([
+          fetch(chartUrl, { headers, cf: { cacheTtl: 900, cacheEverything: true } }),
+          fetch(newsUrl,  { headers, cf: { cacheTtl: 900, cacheEverything: true } }),
+        ]);
+
+        // Trend
+        let d1 = null, d7 = null, d30 = null, last = null;
+        if (cRes.ok) {
+          const cj = await cRes.json();
+          const closes = (cj?.chart?.result?.[0]?.indicators?.quote?.[0]?.close || []).filter((x) => x != null);
+          if (closes.length >= 2) {
+            last = closes[closes.length - 1];
+            const prev = closes[closes.length - 2];
+            d1 = ((last - prev) / prev) * 100;
+            if (closes.length >= 8) {
+              const p7 = closes[closes.length - 8];
+              d7 = ((last - p7) / p7) * 100;
+            }
+            if (closes.length >= 31) {
+              const p30 = closes[closes.length - 31];
+              d30 = ((last - p30) / p30) * 100;
+            } else if (closes.length >= 2) {
+              const p0 = closes[0];
+              d30 = ((last - p0) / p0) * 100;
+            }
+          }
+        }
+
+        // Simple momentum-based sentiment
+        let sentiment = "HOLD";
+        let reasoning = "Mixed signals — waiting for a clearer trend.";
+        if (d7 != null && d30 != null) {
+          if (d7 > 1.5 && d30 > 3) {
+            sentiment = "BUY";
+            reasoning = `Strong uptrend — up ${d7.toFixed(1)}% this week and ${d30.toFixed(1)}% this month. Momentum favours accumulation.`;
+          } else if (d7 < -2 && d30 < -3) {
+            sentiment = "WAIT";
+            reasoning = `Downtrend — ${d7.toFixed(1)}% this week, ${d30.toFixed(1)}% this month. Better entries may follow.`;
+          } else if (d7 > 0 && d30 > 0) {
+            sentiment = "HOLD";
+            reasoning = `Modest gains (${d7.toFixed(1)}% / ${d30.toFixed(1)}%). Existing positions look healthy.`;
+          } else if (d7 < 0 && d30 > 0) {
+            sentiment = "HOLD";
+            reasoning = `Short-term dip (${d7.toFixed(1)}%) inside a longer uptrend (${d30.toFixed(1)}%). Likely consolidation.`;
+          } else if (d7 > 0 && d30 < 0) {
+            sentiment = "WATCH";
+            reasoning = `Bounce of ${d7.toFixed(1)}% off a ${d30.toFixed(1)}% monthly drop. Confirm before adding.`;
+          } else {
+            sentiment = "WAIT";
+            reasoning = `Weak action (${d7.toFixed(1)}% / ${d30.toFixed(1)}%). Patience may pay.`;
+          }
+        }
+
+        // News
+        let articles = [];
+        if (nRes.ok) {
+          const nj = await nRes.json();
+          const news = Array.isArray(nj?.news) ? nj.news : [];
+          articles = news.slice(0, 8).map((a) => ({
+            title: a.title || "",
+            link: a.link || "",
+            publisher: a.publisher || "",
+            publishedAt: a.providerPublishTime ? new Date(a.providerPublishTime * 1000).toISOString() : null,
+          })).filter((a) => a.title && a.link);
+        }
+
+        return new Response(JSON.stringify({
+          metal: symbol ? null : metal,
+          symbol: symbol || null,
+          label: cfg.label,
+          ticker: cfg.ticker,
+          sentiment,
+          reasoning,
+          trend: { d1, d7, d30 },
+          articles,
+        }), {
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=900",
+            ...CORS,
+          },
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: "news_failed", detail: String(e) }), {
           status: 500, headers: { "content-type": "application/json", ...CORS },
         });
       }

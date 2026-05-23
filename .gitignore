@@ -1,0 +1,23 @@
+# Keystores, credentials, build artifacts — NEVER commit
+JKS and AAB file/
+keystore-backup/
+*.jks
+*.keystore
+*.p12
+*.p8
+*.aab
+*.apk
+*-keystore-credentials.md
+*-keystore-credentials*
+
+# Cloudflare wrangler local state
+.wrangler/
+.dev.vars
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Logs
+*.log
