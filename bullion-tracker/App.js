@@ -498,14 +498,14 @@ function Sparkline({ t, series, accent }) {
   );
 }
 
-function StockSparkline({ t, series, accentUp, accentDown }) {
+function StockSparkline({ t, series, accentUp, accentDown, dayChange }) {
   if (!series || series.length < 2) {
     return <View style={s(t).stockSparkPlaceholder} />;
   }
   const min = Math.min(...series);
   const max = Math.max(...series);
   const range = max - min || 1;
-  const up = series[series.length - 1] >= series[0];
+  const up = dayChange == null ? series[series.length - 1] >= series[0] : dayChange >= 0;
   const color = up ? accentUp : accentDown;
   return (
     <View style={s(t).stockSparkBars}>
@@ -523,17 +523,25 @@ function StockSparkline({ t, series, accentUp, accentDown }) {
 }
 
 function StockCard({ t, quote, onRemove, onPress }) {
-  const up = (quote.change ?? 0) >= 0;
+  const dailyPrev =
+    quote.series && quote.series.length >= 2
+      ? quote.series[quote.series.length - 2]
+      : quote.prevClose;
+  const displayChange =
+    quote.price != null && dailyPrev != null ? quote.price - dailyPrev : quote.change;
+  const displayChangePct =
+    displayChange != null && dailyPrev ? (displayChange / dailyPrev) * 100 : quote.changePct;
+  const up = (displayChange ?? 0) >= 0;
   const trendColor = up ? '#3FB984' : '#E15A5A';
   // Pick currency symbol from the quote (USD → $, INR → ₹, etc.)
-  const currencySymbols = { USD: '$', INR: '₹', EUR: '€', GBP: '£', JPY: '¥' };
-  const symbol = currencySymbols[quote.currency] || (quote.currency ? quote.currency + ' ' : '₹');
   const fmtPrice = (v) =>
-    v == null || isNaN(v) ? '—' : `${symbol}${formatIndianDecimal(v, 2)}`;
+    v == null || isNaN(v)
+      ? '—'
+      : `${formatIndianDecimal(v, 2)}${quote.currency ? ' ' + quote.currency : ''}`;
   const fmtChange = (v) =>
     v == null || isNaN(v)
       ? '—'
-      : `${v >= 0 ? '+' : ''}${formatIndianDecimal(v, 2)} (${v >= 0 ? '+' : ''}${formatIndianDecimal(quote.changePct ?? 0, 2)}%)`;
+      : `${v >= 0 ? '+' : ''}${formatIndianDecimal(v, 2)} (${v >= 0 ? '+' : ''}${formatIndianDecimal(displayChangePct ?? 0, 2)}%) today`;
   return (
     <PressableScale onPress={onPress} style={s(t).stockCard}>
       <View style={s(t).stockTopRow}>
@@ -565,7 +573,7 @@ function StockCard({ t, quote, onRemove, onPress }) {
               {up ? '▲' : '▼'}
             </Text>
             <AnimatedNumber
-              value={quote.change}
+              value={displayChange}
               format={fmtChange}
               style={[s(t).stockChange, { color: trendColor }]}
             />
@@ -574,6 +582,7 @@ function StockCard({ t, quote, onRemove, onPress }) {
         <StockSparkline
           t={t}
           series={quote.series}
+          dayChange={displayChange}
           accentUp="#3FB984"
           accentDown="#E15A5A"
         />
@@ -1222,56 +1231,6 @@ function MetalDetailModal({ t, themeName, metal, history7, onClose }) {
                 </View>
               )}
 
-              {/* City-wise indicative retail prices */}
-              {(() => {
-                const isSilver = metal.key === 'silver999';
-                // Approximate regional retail variance vs IBJA national base.
-                // These reflect typical jeweller pricing patterns (TN/AP heavier,
-                // GJ slightly lighter). NOT live; clearly disclaimed below.
-                const cities = [
-                  { name: 'Mumbai',     offset: 0.000 },
-                  { name: 'Delhi',      offset: 0.000 },
-                  { name: 'Kolkata',    offset: 0.000 },
-                  { name: 'Bangalore',  offset: 0.002 },
-                  { name: 'Chennai',    offset: 0.004 },
-                  { name: 'Hyderabad',  offset: 0.003 },
-                  { name: 'Pune',       offset: 0.001 },
-                  { name: 'Ahmedabad',  offset: -0.001 },
-                ];
-                const base = metal.perStandard;
-                const withGst = base * 1.03;
-                return (
-                  <View style={s(t).cityCard}>
-                    <Text style={s(t).cityTitle}>
-                      City-wise indicative ({isSilver ? 'per kg' : 'per 10 g'})
-                    </Text>
-                    <Text style={s(t).citySubtitle}>
-                      IBJA base + 3% GST. Excludes jeweller making charges.
-                    </Text>
-                    {cities.map((c, i) => {
-                      const retail = withGst * (1 + c.offset);
-                      return (
-                        <View
-                          key={c.name}
-                          style={[
-                            s(t).cityRow,
-                            i === cities.length - 1 && { borderBottomWidth: 0 },
-                          ]}
-                        >
-                          <Text style={s(t).cityName}>{c.name}</Text>
-                          <Text style={s(t).cityValue}>{inr(retail)}</Text>
-                        </View>
-                      );
-                    })}
-                    <Text style={s(t).cityFoot}>
-                      *Approximate. India uses one national IBJA base rate; small
-                      regional offsets reflect typical local taxes & transport.
-                      Final shop price varies by jeweller.
-                    </Text>
-                  </View>
-                );
-              })()}
-
               <View style={s(t).sentimentCard}>
                 <View style={s(t).sentimentHeader}>
                   <Text style={s(t).sentimentTitle}>Market sentiment</Text>
@@ -1494,17 +1453,24 @@ export default function App() {
 
   // Live USD->INR FX rate, auto-refreshed every 60s.
   const [usdInr, setUsdInr] = useState(null);
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      fetchUsdInr()
-        .then((j) => { if (!cancelled && j?.rate) setUsdInr(j); })
-        .catch(() => {});
-    };
-    load();
-    const id = setInterval(load, 60000);
-    return () => { cancelled = true; clearInterval(id); };
+  const [usdInrLoading, setUsdInrLoading] = useState(false);
+  const usdInrRequest = useRef(0);
+  const refreshUsdInr = useCallback(() => {
+    const requestId = usdInrRequest.current + 1;
+    usdInrRequest.current = requestId;
+    setUsdInrLoading(true);
+    fetchUsdInr()
+      .then((j) => { if (j?.rate && requestId === usdInrRequest.current) setUsdInr(j); })
+      .catch(() => {})
+      .finally(() => {
+        if (requestId === usdInrRequest.current) setUsdInrLoading(false);
+      });
   }, []);
+  useEffect(() => {
+    refreshUsdInr();
+    const id = setInterval(refreshUsdInr, 60000);
+    return () => clearInterval(id);
+  }, [refreshUsdInr]);
 
   // Day-2 fix: if today's IBJA values are null (rates not yet published),
   // fall back to the most recent non-null snapshot from history.
@@ -1725,12 +1691,15 @@ export default function App() {
             </Text>
           </PressableScale>
           {tab === 'bullion' ? (
-            <View style={s(t).fxChip}>
+            <PressableScale onPress={refreshUsdInr} style={s(t).fxChip} scaleTo={0.94} disabled={usdInrLoading}>
               <Text style={s(t).fxChipTop}>$1</Text>
               <Text style={s(t).fxChipBottom}>
-                ₹{usdInr?.rate != null ? formatIndianDecimal(usdInr.rate, 2) : '—'}
+                {usdInrLoading ? '...' : `₹${usdInr?.rate != null ? formatIndianDecimal(usdInr.rate, 2) : '—'}`}
               </Text>
-            </View>
+              <Text style={s(t).fxChipTime}>
+                {usdInr?.fetchedAt ? clockIST(usdInr.fetchedAt) : usdInr?.asOf ? clockIST(usdInr.asOf) : '—'}
+              </Text>
+            </PressableScale>
           ) : (
             <PressableScale onPress={() => setSearchOpen(true)} style={s(t).iconBtn} hitSlop={8}>
               <Text style={s(t).iconBtnText}>➕</Text>
@@ -2117,6 +2086,12 @@ const s = (t) =>
       fontSize: 14,
       fontWeight: '800',
       letterSpacing: 0.2,
+      marginTop: 1,
+    },
+    fxChipTime: {
+      color: t.muted,
+      fontSize: 8,
+      fontWeight: '700',
       marginTop: 1,
     },
 
@@ -2679,25 +2654,6 @@ const s = (t) =>
       marginTop: 4,
       fontWeight: '500',
     },
-    rangeToggleRow: {
-      flexDirection: 'row',
-      gap: 10,
-      marginBottom: 14,
-      justifyContent: 'center',
-    },
-    rangeToggleBtn: {
-      paddingVertical: 9,
-      paddingHorizontal: 22,
-      borderRadius: 18,
-      borderWidth: 1,
-      borderColor: t.buttonBorder,
-      backgroundColor: t.card,
-    },
-    rangeToggleText: {
-      color: t.text,
-      fontSize: 13,
-      fontWeight: '600',
-    },
     detailChartCard: {
       backgroundColor: t.card,
       borderRadius: 22,
@@ -2756,47 +2712,6 @@ const s = (t) =>
       fontStyle: 'italic',
       marginTop: 8,
       textAlign: 'right',
-    },
-
-    cityCard: {
-      backgroundColor: t.card,
-      borderRadius: 22,
-      padding: 18,
-      marginBottom: 18,
-      shadowColor: t.shadowDark,
-      shadowOffset: { width: 4, height: 4 },
-      shadowOpacity: 0.3,
-      shadowRadius: 10,
-      elevation: 4,
-    },
-    cityTitle: {
-      color: t.text,
-      fontSize: 14,
-      fontWeight: '700',
-      marginBottom: 2,
-      letterSpacing: 0.3,
-    },
-    citySubtitle: {
-      color: t.muted,
-      fontSize: 11,
-      marginBottom: 10,
-    },
-    cityRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      paddingVertical: 8,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: t.border || t.muted + '33',
-    },
-    cityName: { color: t.text, fontSize: 13, fontWeight: '500' },
-    cityValue: { color: t.text, fontSize: 13, fontWeight: '700' },
-    cityFoot: {
-      color: t.muted,
-      fontSize: 10,
-      fontStyle: 'italic',
-      marginTop: 10,
-      lineHeight: 14,
     },
 
     platinumPending: {

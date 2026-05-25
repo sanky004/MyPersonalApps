@@ -61,15 +61,36 @@ const METALS = [
 ];
 
 function parseIBJA(html) {
+  const fetchedAt = new Date();
   const result = {
     date: null,
     rates: {},
-    raw: { fetchedAt: new Date().toISOString() },
+    raw: { fetchedAt: fetchedAt.toISOString() },
+    asOf: {
+      fetchedAt: fetchedAt.toISOString(),
+      istDate: fetchedAt.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        timeZone: "Asia/Kolkata",
+      }),
+      istTime: fetchedAt.toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true,
+        timeZone: "Asia/Kolkata",
+      }),
+    },
   };
 
-  // Date: dd/mm/yyyy
-  const dateMatch = html.match(/(\d{2}\/\d{2}\/\d{4})/);
-  if (dateMatch) result.date = dateMatch[1];
+  // Date: IBJA includes several historical dates on the page; use latest valid dd/mm/yyyy.
+  const dates = [...html.matchAll(/(\d{2})\/(\d{2})\/(\d{4})/g)]
+    .map((m) => ({ text: m[0], time: Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1])) }))
+    .filter((d) => Number.isFinite(d.time))
+    .sort((a, b) => b.time - a.time);
+  if (dates.length) result.date = dates[0].text;
+  result.asOf.ibjaDate = result.date;
 
   // IBJA renders rates inside <span id="lblGold999_AM">158354</span>
   // (and ..._PM). Empty span = not yet published.
@@ -108,6 +129,15 @@ function parseIBJA(html) {
   }
 
   return result;
+}
+
+async function pruneHistoryToLatestDates(history, keepDates = 7) {
+  const list = await history.list({ prefix: "snap:", limit: 1000 });
+  const names = list.keys.map((k) => k.name).sort();
+  const dates = [...new Set(names.map((name) => name.slice(5, 15)))].sort();
+  const keep = new Set(dates.slice(-keepDates));
+  const stale = names.filter((name) => !keep.has(name.slice(5, 15)));
+  await Promise.all(stale.map((name) => history.delete(name)));
 }
 
 const CORS = {
@@ -163,6 +193,7 @@ export default {
         return new Response(JSON.stringify({
           pair,
           rate,
+          fetchedAt: new Date().toISOString(),
           asOf: meta.regularMarketTime ? new Date(meta.regularMarketTime * 1000).toISOString() : null,
         }), {
           headers: {
@@ -205,7 +236,7 @@ export default {
           const closes = (res.indicators?.quote?.[0]?.close || []).filter((x) => x != null);
           const series = closes.slice(-7);
           const price = meta.regularMarketPrice ?? closes[closes.length - 1] ?? null;
-          const prev = meta.chartPreviousClose ?? meta.previousClose ?? closes[closes.length - 2] ?? null;
+          const prev = closes[closes.length - 2] ?? meta.previousClose ?? meta.chartPreviousClose ?? null;
           const change = price != null && prev != null ? price - prev : null;
           const changePct = change != null && prev ? (change / prev) * 100 : null;
           return {
@@ -520,7 +551,10 @@ export default {
         current: parsed.current,
         savedAt: new Date().toISOString(),
       };
-      ctx.waitUntil(env.HISTORY.put(key, JSON.stringify(snap)));
+      ctx.waitUntil(
+        env.HISTORY.put(key, JSON.stringify(snap))
+          .then(() => pruneHistoryToLatestDates(env.HISTORY, 7))
+      );
     }
 
     return resp;
